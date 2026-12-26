@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { SubsonicProvider } from './SubsonicProvider';
+import { SubsonicProvider, pickSongId } from './SubsonicProvider';
 import type { ProviderState } from './types';
 import type { ResolutionCache } from './resolutionCache';
 import { md5 } from '../md5';
@@ -104,8 +104,79 @@ afterEach(() => {
   globalThis.localStorage?.clear();
 });
 
+describe('pickSongId', () => {
+  const data = (songs: unknown[]) => ({
+    'subsonic-response': { status: 'ok', searchResult3: { song: songs } },
+  });
+
+  it('prefers an exact artist and title over a dirty rip listed first', () => {
+    expect(
+      pickSongId(
+        data([
+          {
+            id: 'dirty',
+            artist: 'Nine Inch Nails',
+            title: '05.Nine Inch Nails-closer',
+            album: '[Unknown Album]',
+          },
+          {
+            id: 'clean',
+            artist: 'Nine Inch Nails',
+            title: 'Closer',
+            album: 'The Downward Spiral',
+          },
+        ]),
+        { artist: 'Nine Inch Nails', title: 'Closer' },
+      ),
+    ).toBe('clean');
+  });
+
+  it('prefers the studio album over a compilation listed first', () => {
+    expect(
+      pickSongId(
+        data([
+          {
+            id: 'comp',
+            artist: 'Depeche Mode',
+            title: 'Blasphemous Rumours',
+            album: 'The Best Of Depeche Mode',
+          },
+          {
+            id: 'studio',
+            artist: 'Depeche Mode',
+            title: 'Blasphemous Rumours',
+            album: 'Some Great Reward',
+          },
+        ]),
+        { artist: 'Depeche Mode', title: 'Blasphemous Rumours' },
+      ),
+    ).toBe('studio');
+  });
+
+  it('folds curly apostrophes before comparing titles', () => {
+    expect(
+      pickSongId(data([{ id: 'human', artist: 'The Human League', title: "Don't You Want Me" }]), {
+        artist: 'The Human League',
+        title: 'Don’t You Want Me',
+      }),
+    ).toBe('human');
+  });
+
+  it('keeps the server order when candidates tie', () => {
+    expect(
+      pickSongId(
+        data([
+          { id: 'first', artist: 'A', title: 'T', album: 'One' },
+          { id: 'second', artist: 'A', title: 'T', album: 'Two' },
+        ]),
+        { artist: 'A', title: 'T' },
+      ),
+    ).toBe('first');
+  });
+});
+
 describe('SubsonicProvider', () => {
-  it('resolve builds a search3 URL from "{artist} {title}" and returns the top song id', async () => {
+  it('resolve builds a search3 URL from "{artist} {title}" and returns the ranked song id', async () => {
     const fetchMock = mockSearch({ id: 'song-42', title: 'Nightcall' });
     const p = new SubsonicProvider({
       baseUrl: 'https://nav.example',
@@ -119,6 +190,7 @@ describe('SubsonicProvider', () => {
     const url = new URL(fetchMock.mock.calls[0][0] as string);
     expect(url.pathname).toBe('/rest/search3.view');
     expect(url.searchParams.get('query')).toBe('Kavinsky Nightcall');
+    expect(url.searchParams.get('songCount')).toBe('10');
     expect(url.searchParams.get('u')).toBe('les');
     expect(url.searchParams.get('c')).toBe('byom-player');
     expect(url.searchParams.get('f')).toBe('json');

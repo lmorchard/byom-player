@@ -17,7 +17,7 @@ export interface Store {
 }
 
 const BANDCAMP: Store = { id: 'bandcamp', label: 'Bandcamp', glyph: 'bc' };
-const APPLE: Store = { id: 'apple', label: 'Apple Music', glyph: '⌥' };
+const APPLE: Store = { id: 'apple', label: 'Apple Music', glyph: 'ap' };
 const OTHER: Store = { id: 'other', label: 'the store', glyph: '↗' };
 
 // safeHttpUrl returns the URL only when it is an ordinary web link.

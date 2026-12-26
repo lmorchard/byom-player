@@ -29,6 +29,81 @@ export interface SubsonicConfig {
 const API_VERSION = '1.16.1';
 const CLIENT_NAME = 'byom-player';
 
+// Folding for loose comparison: case, accents, apostrophes, and punctuation
+// differ freely between a playlist row and a library tag. Apostrophes are
+// removed before punctuation folds to spaces, so "Don't" becomes "dont"
+// rather than "don t".
+function foldName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[’‘`´]/g, "'")
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/'/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+// Compilation, live, and soundtrack albums share titles and artists with the
+// studio release. The studio cut is the better default for a mixtape row.
+const COMPILATION_ALBUM =
+  /\b(best of|greatest|hits|collection|singles|discography|anthology|live|concert|remix|soundtrack)\b/;
+
+function scoreSong(song: Record<string, unknown>, artist: string, title: string): number {
+  let score = 0;
+  const songArtist = foldName(song.artist);
+  const songTitle = foldName(song.title);
+  if (artist) {
+    if (songArtist === artist) score += 6;
+    else if (songArtist && (songArtist.includes(artist) || artist.includes(songArtist))) score += 2;
+  }
+  if (title) {
+    if (songTitle === title) score += 4;
+    else if (songTitle && (songTitle.includes(title) || title.includes(songTitle))) score += 1;
+  }
+  if (COMPILATION_ALBUM.test(foldName(song.album))) score -= 5;
+  return score;
+}
+
+function isSong(value: unknown): value is Record<string, unknown> & { id: string } {
+  return (
+    typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string'
+  );
+}
+
+// pickSongId ranks search3 candidates instead of trusting the server's first
+// result. A dirty rip with the right artist and a title containing the wanted
+// one still loses to an exact artist/title match; a compilation loses to the
+// studio album. Order is preserved on ties, and the first candidate remains the
+// fallback when every score is equal.
+export function pickSongId(data: unknown, track: Track): string | null {
+  if (typeof data !== 'object' || data === null || !('subsonic-response' in data)) return null;
+  const response = data['subsonic-response'];
+  if (typeof response !== 'object' || response === null || !('searchResult3' in response)) {
+    return null;
+  }
+  const result = response['searchResult3'];
+  if (typeof result !== 'object' || result === null || !('song' in result)) return null;
+  const songs = result['song'];
+  if (!Array.isArray(songs)) return null;
+  const candidates = songs.filter(isSong);
+  if (!candidates.length) return null;
+
+  const wantArtist = foldName(track.artist);
+  const wantTitle = foldName(track.title);
+  let best = candidates[0];
+  let bestScore = scoreSong(best, wantArtist, wantTitle);
+  for (const song of candidates.slice(1)) {
+    const score = scoreSong(song, wantArtist, wantTitle);
+    if (score > bestScore) {
+      best = song;
+      bestScore = score;
+    }
+  }
+  return best.id;
+}
+
 // Last.fm-style scrobble rule: submit once playback passes half the track or
 // 4 minutes, whichever comes first; never submit tracks under 30 seconds.
 const SCROBBLE_MIN_DURATION_S = 30;
@@ -219,8 +294,8 @@ export class SubsonicProvider implements AudioProvider {
       return null;
     }
     const query = `${track.artist} ${track.title}`.trim();
-    const data = await this.fetchJson(this.url('search3.view', { query, songCount: '1' }));
-    const id = data?.['subsonic-response']?.searchResult3?.song?.[0]?.id ?? null;
+    const data = await this.fetchJson(this.url('search3.view', { query, songCount: '10' }));
+    const id = pickSongId(data, track);
     if (id) this.cache?.set(this.scope, key, id);
     else this.cache?.setMiss(this.scope, key);
     return id;

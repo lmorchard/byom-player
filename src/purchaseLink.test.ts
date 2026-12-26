@@ -38,6 +38,12 @@ describe('storeFor', () => {
     }
   });
 
+  it('uses text marks rather than a keyboard symbol', () => {
+    expect(storeFor('https://x.bandcamp.com/album/y').glyph).toBe('bc');
+    expect(storeFor('https://music.apple.com/us/album/y/1').glyph).toBe('ap');
+    expect(storeFor('https://example.com/y').glyph).toBe('↗');
+  });
+
   it('gives every store a label and a glyph', () => {
     for (const url of [
       'https://x.bandcamp.com/album/y',
